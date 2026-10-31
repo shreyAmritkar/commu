@@ -1,75 +1,112 @@
-# Engish: AI communication practice
+# Tonely
 
-Practise realistic conversations with an AI character that reacts to what you actually say, get personalised feedback, and compare your replies with alternatives inspired by a communication style.
+Practice difficult conversations with an LLM-played character that reacts to what you actually say, then get structured feedback and style-inspired alternative replies.
 
-**Stack:** plain HTML/CSS/JS frontend served from Spring Boot's static folder (no build step) · Java 17 + Spring Boot 3 · PostgreSQL + Flyway · Spring Data JPA · **Ollama** (local LLM, accessed only through the backend).
+## Features
 
-## Prerequisites
-- Java 17+ and Maven
-- PostgreSQL 14+ (or Docker)
-- [Ollama](https://ollama.com) with a model pulled
+- **Realistic roleplay.** Five seeded scenarios (pushing back on a deadline, a chore dispute, declining a loan, networking, salary negotiation), each with its own character. The character's mood (6 levels) and your goal progress update every turn.
+- **Bounded sessions.** Each scenario has a turn limit, and the backend decides when the conversation ends, not the model.
+- **Structured feedback.** Scores (1-10) for clarity, tone, empathy, assertiveness, strategy and effectiveness, plus an outcome, strengths, improvements and concrete suggestions.
+- **Alternative replies.** Rewrite any of your messages in one of five style profiles inspired by fictional characters, with a comparison of wording, tone, strategy and likely effect.
+- **Async by design.** Feedback and alternatives are generated in the background. A live notification (SSE) arrives when they are ready.
+- **Accounts and history.** JWT auth, per-user history of your last 50 sessions, and daily usage quotas.
 
-## Setup and run
+## Tech Stack
 
-```bash
-# 1. Database (pick one)
-docker compose up -d                       # uses the bundled docker-compose.yml
-# or, with a local Postgres:
-#   createuser engish --pwprompt && createdb engish -O engish   (password: engish)
-
-# 2. Ollama
-ollama pull llama3.1:8b                    # or any chat model; set OLLAMA_MODEL to match
-ollama serve                               # skip if the Ollama app is already running
-
-# 3. Run everything (backend + frontend, http://localhost:8080)
-cd backend
-cp .env.example .env                       # edit if your DB or model differs
-mvn spring-boot:run                        # Flyway creates the schema and seeds 5 scenarios + 5 styles
-```
-
-Open http://localhost:8080. The HTML frontend lives in `backend/src/main/resources/static` and is served by Spring Boot itself, so there is no separate frontend server and no CORS setup.
-
-
-**Environment variables** (`backend/.env.example`): `DB_URL`, `DB_USER`, `DB_PASSWORD`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_SECONDS`, `OLLAMA_TEMPERATURE`, `CORS_ORIGINS`, `PORT`. The frontend needs no env file; it calls the same origin it is served from.
-
-**Tips for local models:** the first request is slow while the model loads. Evaluations and alternative replies are the longest calls, so raise `OLLAMA_TIMEOUT_SECONDS` on slow hardware. Models of 7-8B parameters and up follow the JSON format reliably; smaller ones may trigger the "unusable response" error more often.
+| Layer | Choice |
+|---|---|
+| Backend | Java 21 (virtual threads), Spring Boot 3.3, Spring Security + JWT |
+| Data | PostgreSQL 16, Spring Data JPA, Flyway migrations |
+| Coordination | Redis 7 (Lettuce): rate limits (Bucket4j), cluster-wide LLM concurrency cap, pub/sub for notifications |
+| Background jobs | JobRunr (persisted in Postgres) |
+| LLM | Ollama, `llama3.1:8b` by default, behind an `LlmClient` interface |
+| Frontend | Plain HTML/CSS/JS single-page app, no build step, served by Spring Boot |
+| Packaging | Docker Compose (app, Postgres, Redis, Ollama) |
 
 ## Architecture
 
+```mermaid
+flowchart LR
+  B[Browser SPA] -->|REST + SSE| A[Spring Boot app :8080]
+  A --> P[(PostgreSQL: state, jobs, notifications)]
+  A --> R[(Redis: rate limits, LLM permits, pub/sub)]
+  A -->|chat API| O[Ollama]
+  J[JobRunr workers in the app] --> O
 ```
-static HTML + JS (served by Spring Boot)  --REST/JSON-->  Spring Boot monolith  --JDBC-->  PostgreSQL
-  static/js/api.js  service layer               |
-  static/js/app.js  6 pages, hash router        +--HTTP--> Ollama /api/chat
+
+- **Synchronous path:** starting a session and each turn call the model directly and return the character's reply.
+- **Asynchronous path:** completing a session enqueues a feedback job, and requesting an alternative enqueues another. The client polls or waits for an SSE notification.
+- **No reverse proxy:** nginx is not used. The Spring Boot container serves both the UI and the API on port 8080. The whole stack is still containerized.
+
+Deeper dives: [arch.md](arch.md) · [flowchart.md](flowchart.md)
+
+## Key Engineering Decisions
+
+- **The model is an untrusted component.** Output is requested in JSON mode, parsed into typed records, and validated (enum moods, clamped scores, all six dimensions required). Malformed output gets one retry, then a clean error. User text is wrapped in tags and treated as dialogue, not instructions.
+- **The backend owns state.** Session status, turn counts and termination live in Postgres. Turns use an optimistic check, so a concurrent change returns `TURN_CONFLICT` instead of corrupting the transcript.
+- **No LLM call inside a DB transaction, and nothing is saved unless the reply validates.** A failed or slow model call never leaves a half-written turn or holds a connection.
+- **Slow work is background work.** Feedback and alternatives run as JobRunr jobs that are idempotent (status-claim updates, unique `(session, turn, style)`), retried up to 5 times with backoff, and recovered if stale after 15 minutes.
+- **Two-level concurrency cap on the LLM.** A per-instance semaphore plus a cluster-wide Redis semaphore (sorted set with leases, heartbeat renewal and Lua scripts) share one 20-second wait budget. Overflow returns `503 AI_BUSY` with `Retry-After`.
+- **Layered abuse protection.** Redis token-bucket limits per IP or user per endpoint, rolling 24-hour DB quotas (20 sessions, 300 messages, 40 alternatives), an 8 KB body cap and a 1000-character message cap. Limits fail closed by default if Redis is down.
+- **Notifications are database-first.** The row is the source of truth (unique `dedupe_key`). SSE and Redis pub/sub only push it, so a missed event is caught up on reconnect or poll.
+- **Security basics.** Stateless JWT, BCrypt, a dummy-hash compare on unknown emails, `404` instead of `403` for other users' sessions, strict CSP, and a trusted-proxy list for client IPs.
+
+## Getting Started (Docker)
+
+**Requirements:** Docker with Compose v2, roughly 8 GB of free RAM and about 5 GB of disk for the model. Ollama runs on CPU by default, so replies can take a while.
+
+```bash
+git clone <repo-url> && cd shreyamritkar-commu
+
+# JWT_SECRET is required (32+ characters)
+echo "JWT_SECRET=$(openssl rand -base64 48)" > .env
+
+docker compose up --build
 ```
 
-Backend packages (`com.engish.*`):
+1. On first run the `ollama-pull` container downloads the model. Watch it with `docker compose logs -f ollama-pull` and wait until it exits. Until then AI calls return an "Ollama does not have the model" error.
+2. Open **http://localhost:8080**, register an account and pick a scenario.
+3. Stop with `docker compose down`. Add `-v` to also delete the database and the model cache.
 
-| Package | Responsibility |
-|---|---|
-| `scenario`, `character`, `style` | Read-only catalogue: scenarios, AI characters, communication style profiles (6 traits each) |
-| `session` | Session lifecycle (`ACTIVE` → `FINISHED` → `COMPLETED`), guest scoping, history |
-| `interaction` | Turns, mood/goal/next-action enums, `ConversationService` (one conversational turn) |
-| `ai` | `LlmClient` interface, `OllamaClient`, `PromptTemplates` (all prompt text), `AiService` (call, parse, validate, retry once) |
-| `evaluation` | Evaluation generation and storage, results endpoints |
-| `feedback` | Alternative reply + comparison generation and storage |
-| `common` | Error model, CORS, guest-id handling |
+| Service | Port | Note |
+|---|---|---|
+| App (UI + API) | 8080 | |
+| JobRunr dashboard | 8000 | Background job monitoring |
+| PostgreSQL | 5432 | |
+| Redis | 127.0.0.1:6379 | Local only |
+| Ollama | 11434 | |
 
-Key rules: the model only *suggests* `nextAction`; the backend ends a conversation when the turn limit is hit, or when the model suggests wrapping up after at least 3 turns. LLM output is parsed into Java records and validated (enums, required fields, score ranges) before anything is saved; one retry on malformed JSON, then a clear error. Evaluations and alternatives are stored once and reused.
+Optional `.env` overrides: `POSTGRES_PASSWORD`, `OLLAMA_MODEL`. Rate limits, quotas, timeouts and concurrency are configurable through environment variables (see `backend/src/main/resources/application.yml`).
 
-## Main request flow
+## API Overview
 
-1. `POST /api/sessions` (`scenarioId`, `styleId`): backend loads scenario + character, asks Ollama for the opening line, then saves the session and turn 0.
-2. `POST /api/sessions/{id}/turns`: loads the last 10 turns and scene state, asks Ollama for `{characterMessage, sceneState, mood, goalProgress, nextAction}`, validates it, then saves both turns and updates session state in one transaction. On AI failure nothing is saved and the UI keeps your draft.
-3. When the session is `FINISHED` (or you end early): `POST /api/sessions/{id}/complete` generates the six-dimension evaluation, stores it and marks the session `COMPLETED`. `GET /api/sessions/{id}/results` returns the stored result.
-4. `POST /api/sessions/{id}/alternative-replies` (`turnId`, optional `styleId`): generates an alternative message, then a separate comparison (wording, tone, strategy, likely effect), and stores both.
-5. `GET /api/sessions/history` lists your sessions.
+All endpoints except register and login require `Authorization: Bearer <token>`.
 
-**Guest scoping:** the browser creates a random id (kept in `localStorage`) and sends it as `X-Guest-Id`. Sessions are only visible to the guest that created them; others get a 404.
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/auth/register`, `/api/auth/login` | Create an account or sign in, returns a JWT |
+| GET | `/api/auth/me` | Current user |
+| GET | `/api/scenarios`, `/api/scenarios/{id}` | Browse scenarios |
+| GET | `/api/styles` | Communication style profiles |
+| POST | `/api/sessions` | Start a session (`scenarioId`, `styleId`), returns the opening line |
+| GET | `/api/sessions/history`, `/api/sessions/{id}` | Past sessions, or one session with its turns |
+| POST | `/api/sessions/{id}/turns` | Send a message, returns the character's reaction |
+| POST | `/api/sessions/{id}/complete` | Request feedback: `202` while pending, `200` when ready |
+| GET | `/api/sessions/{id}/results` | Feedback and alternatives |
+| POST | `/api/sessions/{id}/alternative-replies` | Request an alternative for one of your turns (`turnId`, optional `styleId`) |
+| GET | `/api/notifications` | List notifications |
+| POST | `/api/notifications/{id}/read`, `/api/notifications/read-all` | Mark as read |
+| GET | `/api/notifications/stream` | Live notifications (SSE) |
 
-## Endpoints
-`GET /api/scenarios` · `GET /api/scenarios/{id}` · `GET /api/styles` · `POST /api/sessions` · `GET /api/sessions/{id}` · `POST /api/sessions/{id}/turns` · `POST /api/sessions/{id}/complete` · `GET /api/sessions/{id}/results` · `POST /api/sessions/{id}/alternative-replies` · `GET /api/sessions/history`
+Errors return a JSON body with a stable `code` (for example `RATE_LIMITED`, `QUOTA_EXCEEDED`, `AI_BUSY`, `TURN_CONFLICT`). `429` and `503` responses include `Retry-After`.
 
-Errors share one shape: `{ "code": "...", "message": "...", "timestamp": "...", "fieldErrors": {...} }`. AI problems use `AI_UNAVAILABLE` (503), `AI_TIMEOUT` (504), `AI_BAD_RESPONSE` (502) and `AI_NOT_CONFIGURED` (503).
+## Known Limitations
 
-## Known limits (prototype)
-No auth, rate limiting or automated tests, by design. Concurrent submits to the same session are rejected with a 409 rather than queued.
+- **Not hardened for public exposure.** There is no TLS or reverse proxy. The JobRunr dashboard (8000) has no authentication, and the Postgres and Ollama ports are published. Fine for local or demo use. Put a proxy in front and restrict ports before deploying.
+- **Local-model quality and speed.** Responses depend on a local 8B model, and CPU inference is slow. GPU support is not configured in the Compose file.
+- **Feedback is LLM-judged.** Scores have not been validated against human raters.
+- **Redis is a hard dependency.** By default, rate limiting and the LLM limiter fail closed (`503`) when Redis is unavailable. Pub/sub notifications are at-most-once, so clients rely on polling to catch up.
+- **Approximate global cap.** If a permit lease expires while a model call is still running, the cluster-wide limit can be briefly exceeded.
+- **At-least-once jobs.** Handlers are idempotent, but a retried job may repeat an LLM call and waste compute.
+- **Limited content.** Five seeded scenarios, one character each, and no UI for authoring scenarios. Only Ollama is implemented as an LLM provider.
+- **Privacy and tests.** Transcripts are stored unencrypted, and there is no account or data deletion endpoint. There is no automated test suite yet.

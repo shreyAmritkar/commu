@@ -4,6 +4,7 @@ import com.engish.feedback.AlternativeReplyRepository;
 import com.engish.interaction.Speaker;
 import com.engish.interaction.TurnRepository;
 import com.engish.session.SessionRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -11,33 +12,38 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
-/** Rolling 24-hour caps on the expensive actions, counted from the database. */
+/** Rolling 24-hour caps on the expensive actions, counted from the database. Limits are configurable so load tests can raise them. */
 @Service
 public class QuotaService {
-    private static final int SESSIONS_PER_DAY = 20;
-    private static final int TURNS_PER_DAY = 300;
-    private static final int ALTERNATIVES_PER_DAY = 40;
-
     private final SessionRepository sessions;
     private final TurnRepository turns;
     private final AlternativeReplyRepository alternatives;
+    private final int sessionsPerDay;
+    private final int turnsPerDay;
+    private final int alternativesPerDay;
 
-    public QuotaService(SessionRepository sessions, TurnRepository turns, AlternativeReplyRepository alternatives) {
+    public QuotaService(SessionRepository sessions, TurnRepository turns, AlternativeReplyRepository alternatives,
+                        @Value("${QUOTA_SESSIONS_PER_DAY:20}") int sessionsPerDay,
+                        @Value("${QUOTA_TURNS_PER_DAY:300}") int turnsPerDay,
+                        @Value("${QUOTA_ALTERNATIVES_PER_DAY:40}") int alternativesPerDay) {
         this.sessions = sessions;
         this.turns = turns;
         this.alternatives = alternatives;
+        this.sessionsPerDay = sessionsPerDay;
+        this.turnsPerDay = turnsPerDay;
+        this.alternativesPerDay = alternativesPerDay;
     }
 
     public void checkSession(UUID userId) {
-        if (sessions.countByUserIdAndCreatedAtAfter(userId, since()) >= SESSIONS_PER_DAY) throw exceeded("new conversations");
+        if (sessions.countByUserIdAndCreatedAtAfter(userId, since()) >= sessionsPerDay) throw exceeded("new conversations");
     }
 
     public void checkTurn(UUID userId) {
-        if (turns.countUserTurnsSince(userId, Speaker.USER, since()) >= TURNS_PER_DAY) throw exceeded("messages");
+        if (turns.countUserTurnsSince(userId, Speaker.USER, since()) >= turnsPerDay) throw exceeded("messages");
     }
 
     public void checkAlternative(UUID userId) {
-        if (alternatives.countSince(userId, since()) >= ALTERNATIVES_PER_DAY) throw exceeded("alternative replies");
+        if (alternatives.countSince(userId, since()) >= alternativesPerDay) throw exceeded("alternative replies");
     }
 
     private static Instant since() {
