@@ -11,6 +11,18 @@ const DISCLAIMER = 'This is a suggestion inspired by a communication style, writ
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const isPending = (s) => s === 'PENDING' || s === 'RUNNING';
 const WAIT_LIMIT_MS = 10 * 60 * 1000;
+// Per-tab storage for unsent drafts and "message in flight" markers. Survives a refresh, cleared when the tab closes.
+const tabStore = {
+  get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* ignore */ } },
+  del(k) { try { sessionStorage.removeItem(k); } catch (e) { /* ignore */ } },
+};
+function clearTabDrafts() {
+  try {
+    Object.keys(sessionStorage).filter((k) => k.startsWith('engish.draft.') || k.startsWith('engish.inflight.'))
+      .forEach((k) => sessionStorage.removeItem(k));
+  } catch (e) { /* ignore */ }
+}
 // A calm "working on it" screen that can be updated while we poll.
 function progressScreen() {
   const title = h('h2', null, 'Checking your feedback…');
@@ -164,7 +176,9 @@ async function renderChat(id) {
   const t = navId;
   mount(spinner('Loading conversation…'), t);
   let session = await Api.getSession(id);
-  let sending = false, pendingText = null, error = null;
+  const draftKey = `engish.draft.${id}`, flightKey = `engish.inflight.${id}`;
+  const RESUME_LIMIT_MS = 4 * 60 * 1000;   // a bit longer than the AI timeout plus queue wait
+  let sending = false, pendingText = null, error = null, notice = null, waitingFor = null;
 
   const head = h('div'), side = h('aside', { class: 'side' }), msgs = h('div', { class: 'messages', 'aria-live': 'polite' }),
     footer = h('div'), input = h('textarea', { rows: '2', maxlength: '1000', placeholder: 'Type what you would say…', 'aria-label': 'Your message' }),
@@ -175,6 +189,7 @@ async function renderChat(id) {
     return h('div', { class: `msg ${isUser ? 'user' : 'char ' + moodClass(turn.mood)}` },
       h('span', { class: 'who' }, isUser ? 'You' : session.character.name), h('div', { class: 'bubble' }, turn.message));
   }
+
   function drawAll() {
     const active = session.status === 'ACTIVE';
     head.replaceChildren(h('a', { class: 'back', href: '#/history' }, '‹ History'),
@@ -200,8 +215,13 @@ async function renderChat(id) {
       input.disabled = sendBtn.disabled = sending;
       sendBtn.textContent = sending ? 'Waiting…' : 'Send';
       counter.textContent = `${input.value.length} / 1000`;
-      footer.replaceChildren(error ? errorBox(error) : '', h('div', { class: 'composer' }, input, sendBtn), counter);
-        } else {
+      footer.replaceChildren(
+        notice ? h('div', { class: 'notice', style: 'margin-bottom:.6rem' }, notice) : '',
+        waitingFor ? h('div', { class: 'notice', style: 'margin-bottom:.6rem' }, 'Your last message is still being answered. ',
+          h('button', { class: 'linklike', type: 'button', onclick: () => giveUp(waitingFor, 'You stopped waiting. If a reply shows up later, refresh to see it.') }, 'Stop waiting')) : '',
+        error ? errorBox(error) : '',
+        h('div', { class: 'composer' }, input, sendBtn), counter);
+    } else {
       const done = session.status === 'COMPLETED';
       const slot = h('div');
       const btn = h('button', { class: 'btn primary' }, done ? 'View feedback' : 'Get my feedback');
@@ -210,7 +230,7 @@ async function renderChat(id) {
         btn.replaceChildren(h('span', { class: 'spinner inline' }), ' Processing…');
         slot.replaceChildren();
         try {
-          if (!done) await Api.complete(session.id);        // queues the job and returns right away
+          if (!done) await Api.complete(session.id);
           location.hash = `#/results/${session.id}`;
         } catch (e) {
           slot.replaceChildren(errorBox(e));
@@ -227,31 +247,106 @@ async function renderChat(id) {
     }
   }
 
-  async function send() {
-    const text = input.value.trim();
-    if (!text || sending) return;
-    sending = true; error = null; pendingText = text; input.value = '';
-    drawAll();
-    try {
-      const updated = await Api.sendTurn(session.id, text);
-      if (t !== navId) return;
-      session = updated; pendingText = null;
-    } catch (e) {
-      if (t !== navId) return;
-      input.value = text; pendingText = null; error = e;   // keep the draft so nothing is lost
-      if (e.code === 'SESSION_NOT_ACTIVE' || e.code === 'TURN_CONFLICT') { try { session = await Api.getSession(session.id); } catch (_) { /* keep old state */ } }
-    }
-    sending = false;
+  // The reply was saved: show it and unlock the composer.
+  function finishWaiting(fresh) {
+    tabStore.del(flightKey);
+    if (fresh) session = fresh;
+    waitingFor = null; pendingText = null; sending = false; error = null;
+    if (t !== navId) return;
     drawAll();
     if (session.status === 'ACTIVE') input.focus();
   }
+
+  // The message never made it: put the text back in the box so nothing typed is lost.
+  async function giveUp(flight, message) {
+    if (waitingFor !== flight) return;
+    waitingFor = null;
+    try {                                              // one last look, in case it was saved just now
+      const fresh = await Api.getSession(id);
+      if (fresh.userTurnCount > flight.count) { finishWaiting(fresh); return; }
+    } catch (e) { /* fall through and restore the text */ }
+    tabStore.del(flightKey);
+    if (t !== navId) return;
+    input.value = flight.text;
+    tabStore.set(draftKey, flight.text);
+    pendingText = null; sending = false; notice = message;
+    drawAll();
+    input.focus();
+  }
+
+  // After a refresh (or a dropped connection) the request may still be running on the server: poll until it is saved.
+  async function waitForSave(flight) {
+    waitingFor = flight; pendingText = flight.text; sending = true; error = null;
+    drawAll();
+    while (waitingFor === flight && t === navId && Date.now() - flight.at < RESUME_LIMIT_MS) {
+      await sleep(3000);
+      if (waitingFor !== flight || t !== navId) return;
+      try {
+        const fresh = await Api.getSession(id);
+        if (fresh.userTurnCount > flight.count) { finishWaiting(fresh); return; }
+      } catch (e) {
+        if (e.code === 'UNAUTHORIZED') return;           // the global handler sends the user to login
+      }
+    }
+    if (waitingFor === flight && t === navId) giveUp(flight, 'Your last message did not go through. It is back in the box so you can send it again.');
+  }
+
+  async function send() {
+    const text = input.value.trim();
+    if (!text || sending) return;
+    sending = true; error = null; notice = null; pendingText = text; input.value = '';
+    tabStore.del(draftKey);
+    const flight = { count: session.userTurnCount, text, at: Date.now() };
+    tabStore.set(flightKey, JSON.stringify(flight));   // lets a refresh pick up where we left off
+    drawAll();
+    try {
+      const updated = await Api.sendTurn(session.id, text);
+      tabStore.del(flightKey);
+      if (t !== navId) return;
+      session = updated; pendingText = null; sending = false;
+    } catch (e) {
+      if (t !== navId) return;
+      if (e.code === 'NETWORK') { waitForSave(flight); return; }   // the server may still have processed it: check before resending
+      tabStore.del(flightKey);
+      input.value = text; tabStore.set(draftKey, text);           // keep the draft so nothing is lost
+      pendingText = null; sending = false; error = e;
+      if (e.code === 'SESSION_NOT_ACTIVE' || e.code === 'TURN_CONFLICT') { try { session = await Api.getSession(session.id); } catch (_) { /* keep old state */ } }
+    }
+    drawAll();
+    if (session.status === 'ACTIVE') input.focus();
+  }
+
   sendBtn.addEventListener('click', send);
-  input.addEventListener('input', () => { counter.textContent = `${input.value.length} / 1000`; });
+  input.addEventListener('input', () => {
+    counter.textContent = `${input.value.length} / 1000`;
+    if (input.value) tabStore.set(draftKey, input.value); else tabStore.del(draftKey);
+  });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+
+  // ---- on load: restore the draft, and pick up a message that was in flight when the page was refreshed
+  let resume = null;
+  if (session.status === 'ACTIVE') {
+    input.value = tabStore.get(draftKey) || '';
+    const raw = tabStore.get(flightKey);
+    if (raw) {
+      let f = null;
+      try { f = JSON.parse(raw); } catch (e) { /* ignore a bad marker */ }
+      const notSavedYet = f && session.userTurnCount === f.count;
+      if (notSavedYet && Date.now() - f.at < RESUME_LIMIT_MS) resume = f;
+      else {
+        tabStore.del(flightKey);
+        if (notSavedYet && !input.value) { input.value = f.text; notice = 'Your last message did not go through. It is back in the box so you can send it again.'; }
+      }
+    }
+  } else {
+    tabStore.del(draftKey);
+    tabStore.del(flightKey);
+  }
 
   drawAll();
   mount(h('div', null, head, h('div', { class: 'chat-layout' }, h('div', null, msgs, footer), side)), t);
-  if (session.status === 'ACTIVE') input.focus();
+  if (resume) waitForSave(resume);
+  else if (session.status === 'ACTIVE') input.focus();
 }
 
 
@@ -479,7 +574,7 @@ function renderNav() {
   if (Api.isLoggedIn()) Notifications.start(); else Notifications.stop();
   document.getElementById('userbox').replaceChildren(...(u ? [
     h('span', { class: 'muted small' }, u.displayName),
-    h('button', { class: 'linklike', onclick: () => { Api.logout(); location.hash = '#/login'; } }, 'Log out'),
+    h('button', { class: 'linklike', onclick: () => { Api.logout(); clearTabDrafts(); location.hash = '#/login'; } }, 'Log out'),
   ] : []));
 }
 
@@ -518,3 +613,4 @@ async function route() {
 window.addEventListener('hashchange', route);
 window.addEventListener('engish:logout', () => { if (location.hash === '#/login') route(); else location.hash = '#/login'; });
 route();
+window.addEventListener('engish:logout', () => { clearTabDrafts(); if (location.hash === '#/login') route(); else location.hash = '#/login'; });

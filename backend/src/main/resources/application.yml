@@ -80,6 +80,7 @@ org:
       delete-succeeded-jobs-after: 24h
       permanently-delete-deleted-jobs-after: 72h
     dashboard:
-      enabled: false
+      enabled: true
+      port: 8000
       
       

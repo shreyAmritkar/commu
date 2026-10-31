@@ -1,21 +1,89 @@
-# Optional: PostgreSQL only. Run with: docker compose up -d
+
+name: engish
+
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16-alpine
     environment:
       POSTGRES_DB: engish
       POSTGRES_USER: engish
-      POSTGRES_PASSWORD: engish
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-engish}
     ports:
       - "5432:5432"
     volumes:
       - engish_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U engish -d engish"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "no", "--maxmemory-policy", "noeviction"]
+    command:
+      - redis-server
+      - --appendonly
+      - "no"
+      - --maxmemory-policy
+      - noeviction
     ports:
       - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    restart: unless-stopped
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-llama3.1:8b}"]
+    restart: "no"
+
+  app:
+    build: ./backend
+    ports:
+      - "8080:8080"
+      - "8000:8000"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/engish
+      DB_USER: engish
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-engish}
+
+      REDIS_HOST: redis
+
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1:8b}
+      OLLAMA_TIMEOUT_SECONDS: 180
+      OLLAMA_MAX_CONCURRENT: 2
+      LLM_GLOBAL_MAX_CONCURRENT: 2
+      JOBRUNR_WORKER_COUNT: 2
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+
+    restart: unless-stopped
+
 volumes:
   engish_pg:
-
-
+  ollama_data:
