@@ -2,6 +2,11 @@
 
 Practice difficult conversations with an LLM-played character that reacts to what you actually say, then get structured feedback and style-inspired alternative replies.
 
+<p align="center">
+  <img src="./assets/d-chat.png" width="45%">
+  <img src="./assets/d-library.png" width="45%">
+</p>
+
 ## Features
 
 - **Realistic roleplay.** Five seeded scenarios (pushing back on a deadline, a chore dispute, declining a loan, networking, salary negotiation), each with its own character. The character's mood (6 levels) and your goal progress update every turn.
