@@ -2,9 +2,10 @@
 
 Practice difficult conversations with an LLM-played character that reacts to what you actually say, then get structured feedback and style-inspired alternative replies.
 
-![Image 1](./assets/d-library.png)
-
-![Image 2](./assets/d-chat.png)
+<p align="center">
+  <img src="./assets/d-library.png" width="45%">
+  <img src="./assets/d-chat.png" width="45%">
+</p>
 
 ## Features
 
