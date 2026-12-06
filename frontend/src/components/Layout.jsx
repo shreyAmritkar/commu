@@ -9,7 +9,9 @@ export default function Layout() {
   const { user, loggedIn, logout } = useAuth();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const onHistory = pathname.startsWith('/history');
+  const section = pathname.startsWith('/history') ? 'history'
+    : pathname.startsWith('/admin') ? 'admin'
+      : pathname.startsWith('/account') ? 'account' : 'library';
 
   useEffect(() => {
     if (loggedIn) notifications.start(); else notifications.stop();
@@ -26,21 +28,22 @@ export default function Layout() {
       <header className="topbar">
         <div className="topbar-inner">
           <Link className="brand" to="/">
-            Engish<span className="brand-star" aria-hidden="true">✦</span>
+            Tonely<span className="brand-star" aria-hidden="true">✦</span>
           </Link>
           <div className="topbar-right">
-          {loggedIn && (
-            <nav aria-label="Main">
-              <Link to="/" className={!onHistory ? 'active' : undefined}>Scenarios</Link>
-              <Link to="/history" className={onHistory ? 'active' : undefined}>History</Link>
-              <Bell />
-              <span className="userbox">
-                {user && <span className="muted small username">{user.displayName}</span>}
-                <button type="button" className="linklike" onClick={() => { logout(); navigate('/login', { replace: true }); }}>Log out</button>
-              </span>
-            </nav>
-          )}
-          <ThemeToggle />
+            {loggedIn && (
+              <nav aria-label="Main">
+                <Link to="/" className={section === 'library' ? 'active' : undefined}>Scenarios</Link>
+                <Link to="/history" className={section === 'history' ? 'active' : undefined}>History</Link>
+                {user?.role === 'ADMIN' && <Link to="/admin/scenarios" className={section === 'admin' ? 'active' : undefined}>Admin</Link>}
+                <Bell />
+                <span className="userbox">
+                  {user && <Link to="/account" className={`username${section === 'account' ? ' active' : ''}`} title="Your account">{user.displayName}</Link>}
+                  <button type="button" className="linklike" onClick={() => { logout(); navigate('/login', { replace: true }); }}>Log out</button>
+                </span>
+              </nav>
+            )}
+            <ThemeToggle />
           </div>
         </div>
       </header>

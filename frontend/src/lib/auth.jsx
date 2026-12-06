@@ -24,6 +24,7 @@ export function AuthProvider({ children }) {
     setUser(await Api.register(name, email, password));
     setLoggedIn(true);
   }, []);
+  const updateUser = useCallback((u) => setUser(u), []); 
   const logout = useCallback(() => {
     Api.logout();
     clearTabDrafts();
@@ -31,7 +32,7 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, loggedIn, login, register, logout }), [user, loggedIn, login, register, logout]);
+  const value = useMemo(() => ({ user, loggedIn, login, register, logout, updateUser }), [user, loggedIn, login, register, logout, updateUser]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

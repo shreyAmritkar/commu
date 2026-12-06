@@ -1,6 +1,5 @@
 package com.engish.redis;
 
-import com.engish.auth.RateLimitProperties;
 import io.github.bucket4j.distributed.ExpirationAfterWriteStrategy;
 import io.github.bucket4j.distributed.proxy.ProxyManager;
 import io.github.bucket4j.redis.lettuce.cas.LettuceBasedProxyManager;
@@ -17,6 +16,8 @@ import io.lettuce.core.codec.StringCodec;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
+import com.engish.auth.config.RateLimitProperties;
 
 import java.time.Duration;
 

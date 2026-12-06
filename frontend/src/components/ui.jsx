@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../lib/api';
 import { MOODS, TRAITS, cap, moodClass } from '../lib/constants';
@@ -118,3 +119,27 @@ export function Doodle({ kind }) {
 }
 
 export const Disclaimer = ({ text }) => <div className="notice">{text}</div>;
+
+export function Pager({ page, totalPages, onChange }) {
+  if (totalPages <= 1) return null;
+  return (
+    <nav className="pager" aria-label="Pages">
+      <button type="button" className="btn small" disabled={page === 0} onClick={() => onChange(page - 1)}>‹ Previous</button>
+      <span className="muted">Page {page + 1} of {totalPages}</span>
+      <button type="button" className="btn small" disabled={page + 1 >= totalPages} onClick={() => onChange(page + 1)}>Next ›</button>
+    </nav>
+  );
+}
+
+// "Delete?" → "Yes, delete" / "Cancel", inline instead of a browser confirm() box.
+export function ConfirmButton({ label = 'Delete', confirmLabel = 'Yes, delete', busy, onConfirm }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) return <button type="button" className="btn small danger-outline" onClick={() => setAsking(true)}>{label}</button>;
+  return (
+    <span className="confirm-inline">
+      <span className="small">Sure?</span>
+      <button type="button" className="btn small danger" disabled={busy} onClick={onConfirm}>{busy ? 'Deleting…' : confirmLabel}</button>
+      <button type="button" className="btn small" disabled={busy} onClick={() => setAsking(false)}>Cancel</button>
+    </span>
+  );
+}

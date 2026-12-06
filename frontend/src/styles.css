@@ -1024,7 +1024,7 @@ textarea:focus, select:focus, input:focus {
   .container { padding: 1.4rem 16px 3rem; }
   .topbar-inner { padding: .5rem 16px; }
   nav { gap: .8rem; }
-  .username { display: none; }
+  .username { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hero .doodle { display: none; }
   .grid { grid-template-columns: 1fr; }
   .score-head { gap: 1rem; }
@@ -1058,3 +1058,43 @@ textarea:focus, select:focus, input:focus {
 .theme-toggle:hover { color: var(--ink); transform: rotate(-2deg); }
 .theme-toggle svg { flex: none; }
 @media (max-width: 700px) { .theme-toggle .label { display: none; } }
+
+/* Account link, pager, forms, destructive actions */
+.username {
+  color: var(--ink-soft);
+  text-decoration: none;
+  padding: .05rem .4rem;
+  border: 2px solid transparent;
+  border-radius: var(--wobble-pill);
+}
+.username:hover { color: var(--ink); border-color: var(--pencil); }
+.username.active { color: var(--ink); border-color: var(--ink); background: var(--highlight-soft); }
+
+.pager { display: flex; align-items: center; justify-content: center; gap: 1rem; margin-top: 1.6rem; flex-wrap: wrap; }
+
+.form label { display: block; margin: .9rem 0 .25rem; color: var(--ink-soft); }
+.form input, .form select, .form textarea { width: 100%; }
+.form textarea { resize: vertical; line-height: 1.45; }
+.form input:disabled { color: var(--muted); background: var(--paper-2); }
+.form .btn-row { margin-top: 1.1rem; align-items: center; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.2rem; }
+.form-grid.two { gap: 0 .8rem; }
+.field-error { color: var(--red); margin: .35rem 0 0; font-size: .95rem; }
+.saved-note { color: var(--green); font-family: var(--display); font-size: 1.35rem; transform: rotate(-3deg); display: inline-block; }
+input[aria-invalid="true"] { border-color: var(--red); }
+
+.toolbar input[type="search"] { flex: 1 1 220px; max-width: 340px; }
+
+.btn.danger { background: var(--red); color: #fff; }
+.btn.danger:hover:not(:disabled) { background: var(--red); color: #fff; filter: brightness(1.08); }
+.btn.danger-outline { color: var(--red); border-color: var(--red); box-shadow: 2px 3px 0 var(--red); }
+.btn.danger-outline:hover:not(:disabled) { color: var(--red); box-shadow: 4px 5px 0 var(--red); }
+.confirm-inline { display: inline-flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+
+.danger-zone { border-color: var(--red); box-shadow: 4px 5px 0 var(--red); }
+.danger-zone h2 { color: var(--red); }
+.danger-zone input { max-width: 420px; }
+
+@media (max-width: 700px) {
+  .form-grid { grid-template-columns: 1fr; }
+}

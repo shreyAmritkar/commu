@@ -8,6 +8,8 @@ import Results from './pages/Results';
 import Compare from './pages/Compare';
 import History from './pages/History';
 import Auth from './pages/Auth';
+import Account from './pages/Account';
+import AdminScenarios from './pages/AdminScenarios';
 
 // Route guard: remember where the user was going, then send them to sign in.
 function RequireAuth({ children }) {
@@ -24,7 +26,11 @@ function PublicOnly({ children }) {
   const { loggedIn } = useAuth();
   return loggedIn ? <Navigate to="/" replace /> : children;
 }
-
+// The backend enforces ADMIN too; this just keeps non-admins away from a page that would only show 403s.
+function RequireAdmin({ children }) {
+  const { user } = useAuth();
+  return user?.role === 'ADMIN' ? children : <Navigate to="/" replace />;
+}
 // Remount a page when its URL params change, so no state leaks between sessions.
 function Keyed({ render }) {
   const params = useParams();
@@ -54,6 +60,8 @@ export default function App() {
             <Route path="/results/:id" element={guard(<Keyed render={(p) => <Results id={p.id} />} />)} />
             <Route path="/compare/:sessionId/:altId" element={guard(<Keyed render={(p) => <Compare sessionId={p.sessionId} altId={p.altId} />} />)} />
             <Route path="/history" element={guard(<History />)} />
+            <Route path="/account" element={guard(<Account />)} />
+            <Route path="/admin/scenarios" element={guard(<RequireAdmin><AdminScenarios /></RequireAdmin>)} />
             <Route path="/login" element={<PublicOnly><Auth mode="login" key="login" /></PublicOnly>} />
             <Route path="/register" element={<PublicOnly><Auth mode="register" key="register" /></PublicOnly>} />
             <Route path="*" element={<NotFound />} />

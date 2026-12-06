@@ -46,10 +46,22 @@ async function request(method, path, body, requiresAuth = true) {
   return data;
 }
 
+function saveUser(u) {
+  store.set(USER_KEY, JSON.stringify(u));
+  return u;
+}
+
 function saveLogin(auth) {
   store.set(TOKEN_KEY, auth.token);
-  store.set(USER_KEY, JSON.stringify(auth.user));
-  return auth.user;
+  return saveUser(auth.user);
+}
+
+// Builds ?a=1&b=2, skipping empty values.
+function qs(params) {
+  const p = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') p.set(k, v); });
+  const s = p.toString();
+  return s ? `?${s}` : '';
 }
 
 export const Api = {
@@ -65,7 +77,21 @@ export const Api = {
   complete: (id) => request('POST', `/api/sessions/${id}/complete`),
   results: (id) => request('GET', `/api/sessions/${id}/results`),
   createAlternative: (id, turnId, styleId) => request('POST', `/api/sessions/${id}/alternative-replies`, { turnId, styleId }),
-  history: () => request('GET', '/api/sessions/history'),
+  history: (page = 0, size = 10, status) => request('GET', `/api/sessions/history${qs({ page, size, status })}`),
+  deleteSession: (id) => request('DELETE', `/api/sessions/${id}`),
+
+  // account
+  updateProfile: async (displayName) => saveUser(await request('PATCH', '/api/auth/me', { displayName })),
+  changePassword: (currentPassword, newPassword) => request('PUT', '/api/auth/me/password', { currentPassword, newPassword }),
+  deleteAccount: (password) => request('DELETE', '/api/auth/me', { password }),
+
+  // admin
+  adminScenarios: (page = 0, size = 10, q) => request('GET', `/api/admin/scenarios${qs({ page, size, q })}`),
+  adminScenario: (id) => request('GET', `/api/admin/scenarios/${id}`),
+  createScenario: (body) => request('POST', '/api/admin/scenarios', body),
+  updateScenario: (id, body) => request('PUT', `/api/admin/scenarios/${id}`, body),
+  deleteScenario: (id) => request('DELETE', `/api/admin/scenarios/${id}`),
+  adminCharacters: () => request('GET', '/api/admin/characters'),
   notifications: () => request('GET', '/api/notifications'),
   markNotificationRead: (id) => request('POST', `/api/notifications/${id}/read`),
   markAllNotificationsRead: () => request('POST', '/api/notifications/read-all'),
